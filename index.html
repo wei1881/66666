@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Xianyu Shopping Agent</title>
-  <!-- 引入 Telegram 小程序 SDK、Tailwind CSS、Vue 3 和 Supabase -->
   <script src="https://telegram.org"></script>
   <script src="https://tailwindcss.com"></script>
   <script src="https://unpkg.com"></script>
@@ -17,7 +16,6 @@
 <body>
 <div id="app" class="max-w-md mx-auto min-h-screen pb-24 relative">
 
-  <!-- 顶部导航栏 -->
   <header class="bg-white sticky top-0 z-20 shadow-sm px-4 py-3 flex justify-between items-center">
     <div>
       <h1 class="font-bold text-lg text-gray-800">
@@ -27,13 +25,11 @@
         {{ isAdmin ? '管理所有客户闲鱼代购订单' : `Welcome, ${currentUser.name}` }}
       </p>
     </div>
-    <!-- 调试模式开关（非TG环境或测试时可切换视角） -->
-    <button @click="toggleDebugRole" class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2.5 py-1.5 rounded-lg border">
-      {{ isAdmin ? '切到买家视角' : 'Admin' }}
-    </button>
+    <span v-if="isAdmin" class="text-[11px] bg-yellow-100 text-yellow-800 font-bold px-2.5 py-1 rounded-full">
+      Admin
+    </span>
   </header>
 
-  <!-- 4个状态筛选标签栏 -->
   <div class="bg-white border-b px-2 py-2 flex gap-1 overflow-x-auto hide-scrollbar sticky top-[60px] z-10">
     <button v-for="tab in tabs" :key="tab.key" @click="activeTab = tab.key"
       :class="['flex-1 py-1.5 px-2 rounded-lg text-xs font-medium whitespace-nowrap transition',
@@ -42,12 +38,10 @@
     </button>
   </div>
 
-  <!-- 加载中状态 -->
   <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">
     {{ isAdmin ? '正在加载订单数据...' : 'Loading your items...' }}
   </div>
 
-  <!-- 空状态 -->
   <div v-else-if="filteredOrders.length === 0" class="text-center py-16 px-6">
     <div class="text-4xl mb-3">📦</div>
     <p class="text-gray-500 text-sm">
@@ -55,11 +49,8 @@
     </p>
   </div>
 
-  <!-- 订单卡片列表 -->
   <div v-else class="p-3 space-y-3">
     <div v-for="order in filteredOrders" :key="order.id" class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
-      
-      <!-- 卡片头部：单号 + 状态徽章 -->
       <div class="flex justify-between items-center mb-2">
         <div class="flex items-center gap-2">
           <span class="font-mono font-bold text-xs bg-gray-100 text-gray-700 px-2 py-0.5 rounded">#{{ order.order_code }}</span>
@@ -70,7 +61,6 @@
         </span>
       </div>
 
-      <!-- 48小时自动删除倒计时横幅（仅已购买状态显示） -->
       <div v-if="order.status === 'PURCHASED'" class="mb-3 bg-red-50 border border-red-200 rounded-xl px-3 py-2 flex items-center justify-between">
         <span class="text-xs text-red-700 font-medium">
           {{ isAdmin ? '⏳ 48小时自动清理倒计时' : '⏳ Auto-removes in' }}
@@ -78,24 +68,20 @@
         <span class="font-mono font-bold text-sm text-red-600">{{ formatCountdown(order.purchased_at) }}</span>
       </div>
 
-      <!-- 商品标题与链接 -->
       <h3 class="font-semibold text-gray-800 text-sm mb-1 break-words">{{ order.item_title }}</h3>
       <a v-if="order.item_url" :href="order.item_url" target="_blank" class="text-xs text-blue-500 underline break-all block mb-2">
         {{ order.item_url }}
       </a>
 
-      <!-- 客户备注/咨询问题 -->
       <div v-if="order.customer_note" class="bg-gray-50 rounded-xl p-2.5 text-xs text-gray-700 mb-2">
         <span class="font-semibold">{{ isAdmin ? '客户备注/问题：' : 'Note / Question: ' }}</span>{{ order.customer_note }}
       </div>
 
-      <!-- 商品原图缩略图 -->
       <div v-if="order.item_images && order.item_images.length" class="flex gap-2 overflow-x-auto py-1 mb-2">
         <img v-for="(img, idx) in order.item_images" :key="idx" :src="img" @click="previewImg = img"
              class="w-16 h-16 object-cover rounded-lg border cursor-pointer flex-shrink-0" />
       </div>
 
-      <!-- 管理员咨询回复展示区 -->
       <div v-if="order.inquiry_reply_text || (order.inquiry_images && order.inquiry_images.length)" 
            class="mt-2 bg-amber-50 border border-amber-200 rounded-xl p-3">
         <p class="text-xs font-bold text-amber-800 mb-1">
@@ -108,7 +94,6 @@
         </div>
       </div>
 
-      <!-- 已购买凭证展示区 -->
       <div v-if="order.purchase_proof_images && order.purchase_proof_images.length" class="mt-2 bg-green-50 border border-green-200 rounded-xl p-2.5">
         <p class="text-xs font-bold text-green-800 mb-1">{{ isAdmin ? '🧾 已上传购买凭证：' : '🧾 Purchase Proof:' }}</p>
         <div class="flex gap-2 overflow-x-auto">
@@ -117,9 +102,7 @@
         </div>
       </div>
 
-      <!-- 操作按钮区 -->
       <div class="mt-3 pt-2 border-t flex gap-2 justify-end">
-        <!-- 买家操作：收到咨询结果后确认购买或放弃 -->
         <template v-if="!isAdmin && order.status === 'PENDING_CONFIRM'">
           <button @click="updateOrderStatus(order.id, 'CANCELLED')" class="px-3 py-1.5 rounded-xl text-xs bg-gray-100 text-gray-600 font-medium">
             ❌ Cancel
@@ -129,13 +112,11 @@
           </button>
         </template>
 
-        <!-- 管理员操作：回复咨询 -->
         <button v-if="isAdmin && order.status === 'PENDING_INQUIRY'" @click="openReplyModal(order)"
                 class="px-3 py-1.5 rounded-xl text-xs bg-amber-500 text-white font-bold shadow-sm">
           💬 回复咨询结果
         </button>
 
-        <!-- 管理员操作：确认已购买（开启48小时倒计时） -->
         <button v-if="isAdmin && (order.status === 'READY_TO_BUY' || order.status === 'PENDING_CONFIRM')" @click="openPurchaseModal(order)"
                 class="px-3 py-1.5 rounded-xl text-xs bg-green-600 text-white font-bold shadow-sm">
           🛍️ 确认已购买 (开启48h倒计时)
@@ -144,14 +125,12 @@
     </div>
   </div>
 
-  <!-- 买家底部悬浮添加按钮 -->
   <div v-if="!isAdmin" class="fixed bottom-5 left-0 right-0 flex justify-center z-20 px-4">
     <button @click="showAddModal = true" class="w-full max-w-md bg-yellow-400 hover:bg-yellow-500 text-gray-900 font-bold py-3.5 rounded-2xl shadow-lg flex items-center justify-center gap-2">
-      <span class="text-lg">+</span> Add Xianyu Item (添加闲鱼商品)
+      <span class="text-lg">+</span> Add Xianyu Item
     </button>
   </div>
 
-  <!-- 弹窗1：买家添加商品 -->
   <div v-if="showAddModal" class="fixed inset-0 bg-black/50 z-30 flex items-end sm:items-center justify-center p-3">
     <div class="bg-white w-full max-w-md rounded-2xl p-5 max-h-[90vh] overflow-y-auto">
       <div class="flex justify-between items-center mb-4">
@@ -165,15 +144,14 @@
           <input v-model="newOrder.title" placeholder="e.g. Limited Anime Figure" class="w-full border rounded-xl px-3 py-2 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">Xianyu Link (闲鱼链接)</label>
+          <label class="block text-xs font-semibold text-gray-600 mb-1">Xianyu Link</label>
           <input v-model="newOrder.url" placeholder="Paste Xianyu link here..." class="w-full border rounded-xl px-3 py-2 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">Screenshots (支持多选截图)</label>
+          <label class="block text-xs font-semibold text-gray-600 mb-1">Screenshots (Multiple allowed)</label>
           <input type="file" multiple accept="image/*" @change="e => newOrder.files = Array.from(e.target.files)" class="w-full text-xs" />
         </div>
         
-        <!-- 购买类型单选 -->
         <div class="pt-1">
           <label class="block text-xs font-semibold text-gray-600 mb-1.5">Order Option *</label>
           <div class="grid grid-cols-2 gap-2">
@@ -190,3 +168,14 @@
 
         <div>
           <label class="block text-xs font-semibold text-gray-600 mb-1">
+            {{ newOrder.type === 'INQUIRY' ? 'Questions for Seller *' : 'Specs / Size Note (Optional)' }}
+          </label>
+          <textarea v-model="newOrder.note" rows="2" :placeholder="newOrder.type === 'INQUIRY' ? 'e.g. Is it still available? Any scratches?' : 'e.g. Size L, with box'" class="w-full border rounded-xl px-3 py-2 text-sm"></textarea>
+        </div>
+
+        <button @click="submitNewOrder" :disabled="submitting" class="w-full bg-yellow-400 font-bold py-3 rounded-xl mt-2 disabled:opacity-50">
+          {{ submitting ? 'Uploading...' : 'Submit Item' }}
+        </button>
+      </div>
+    </div>
+  </div>
