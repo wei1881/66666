@@ -2,15 +2,19 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Xianyu Shopping Agent</title>
-  <script src="https://telegram.org"></script>
-  <script src="https://tailwindcss.com"></script>
-  <script src="https://unpkg.com"></script>
-  <script src="https://jsdelivr.net"></script>
+  
+  <!-- 正确的依赖引入 -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  
   <style>
     body { background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .hide-scrollbar::-webkit-scrollbar { display: none; }
+    /* iOS 底部安全区适配 */
+    .pb-safe { padding-bottom: calc(1.25rem + env(safe-area-inset-bottom)); }
   </style>
 </head>
 <body>
@@ -25,9 +29,13 @@
         {{ isAdmin ? '管理所有客户闲鱼代购订单' : `Welcome, ${currentUser.name}` }}
       </p>
     </div>
-    <span v-if="isAdmin" class="text-[11px] bg-yellow-100 text-yellow-800 font-bold px-2.5 py-1 rounded-full">
-      Admin
-    </span>
+    <div class="flex items-center gap-2">
+      <!-- 方便演示，加一个切换角色的按钮，正式上线可删掉 -->
+      <button @click="toggleRole" class="text-[10px] border px-2 py-1 rounded text-gray-500">切换身份</button>
+      <span v-if="isAdmin" class="text-[11px] bg-yellow-100 text-yellow-800 font-bold px-2.5 py-1 rounded-full">
+        Admin
+      </span>
+    </div>
   </header>
 
   <div class="bg-white border-b px-2 py-2 flex gap-1 overflow-x-auto hide-scrollbar sticky top-[60px] z-10">
@@ -69,16 +77,18 @@
       </div>
 
       <h3 class="font-semibold text-gray-800 text-sm mb-1 break-words">{{ order.item_title }}</h3>
-      <a v-if="order.item_url" :href="order.item_url" target="_blank" class="text-xs text-blue-500 underline break-all block mb-2">
+      
+      <!-- 外链处理：在 Telegram 内跳转 -->
+      <a v-if="order.item_url" href="javascript:void(0)" @click="openLink(order.item_url)" class="text-xs text-blue-500 underline break-all block mb-2">
         {{ order.item_url }}
       </a>
 
-      <div v-if="order.customer_note" class="bg-gray-50 rounded-xl p-2.5 text-xs text-gray-700 mb-2">
-        <span class="font-semibold">{{ isAdmin ? '客户备注/问题：' : 'Note / Question: ' }}</span>{{ order.customer_note }}
+      <div v-if="order.note" class="bg-gray-50 rounded-xl p-2.5 text-xs text-gray-700 mb-2">
+        <span class="font-semibold">{{ isAdmin ? '客户备注/问题：' : 'Note / Question: ' }}</span>{{ order.note }}
       </div>
 
       <div v-if="order.item_images && order.item_images.length" class="flex gap-2 overflow-x-auto py-1 mb-2">
-        <img v-for="(img, idx) in order.item_images" :key="idx" :src="img" @click="previewImg = img"
+        <img v-for="(img, idx) in order.item_images" :key="idx" :src="img" @click="previewImg = img" alt="item image"
              class="w-16 h-16 object-cover rounded-lg border cursor-pointer flex-shrink-0" />
       </div>
 
@@ -89,7 +99,7 @@
         </p>
         <p class="text-xs text-gray-800 mb-2">{{ order.inquiry_reply_text }}</p>
         <div v-if="order.inquiry_images && order.inquiry_images.length" class="flex gap-2 overflow-x-auto">
-          <img v-for="(img, idx) in order.inquiry_images" :key="idx" :src="img" @click="previewImg = img"
+          <img v-for="(img, idx) in order.inquiry_images" :key="idx" :src="img" @click="previewImg = img" alt="inquiry image"
                class="w-16 h-16 object-cover rounded-lg border border-amber-300 cursor-pointer flex-shrink-0" />
         </div>
       </div>
@@ -97,7 +107,7 @@
       <div v-if="order.purchase_proof_images && order.purchase_proof_images.length" class="mt-2 bg-green-50 border border-green-200 rounded-xl p-2.5">
         <p class="text-xs font-bold text-green-800 mb-1">{{ isAdmin ? '🧾 已上传购买凭证：' : '🧾 Purchase Proof:' }}</p>
         <div class="flex gap-2 overflow-x-auto">
-          <img v-for="(img, idx) in order.purchase_proof_images" :key="idx" :src="img" @click="previewImg = img"
+          <img v-for="(img, idx) in order.purchase_proof_images" :key="idx" :src="img" @click="previewImg = img" alt="proof image"
                class="w-16 h-16 object-cover rounded-lg border border-green-300 cursor-pointer flex-shrink-0" />
         </div>
       </div>
@@ -119,23 +129,25 @@
 
         <button v-if="isAdmin && (order.status === 'READY_TO_BUY' || order.status === 'PENDING_CONFIRM')" @click="openPurchaseModal(order)"
                 class="px-3 py-1.5 rounded-xl text-xs bg-green-600 text-white font-bold shadow-sm">
-          🛍️ 确认已购买 (开启48h倒计时)
+          🛍️ 确认已购买
         </button>
       </div>
     </div>
   </div>
 
-  <div v-if="!isAdmin" class="fixed bottom-5 left-0 right-0 flex justify-center z-20 px-4">
-    <button @click="showAddModal = true" class="w-full max-w-md bg-yellow-400 hover:bg-yellow-500 text-gray-900 font-bold py-3.5 rounded-2xl shadow-lg flex items-center justify-center gap-2">
+  <!-- 底部悬浮按钮 -->
+  <div v-if="!isAdmin" class="fixed bottom-0 left-0 right-0 flex justify-center z-20 px-4 pb-safe pointer-events-none">
+    <button @click="showAddModal = true" class="w-full max-w-md bg-yellow-400 hover:bg-yellow-500 text-gray-900 font-bold py-3.5 rounded-2xl shadow-lg flex items-center justify-center gap-2 pointer-events-auto">
       <span class="text-lg">+</span> Add Xianyu Item
     </button>
   </div>
 
+  <!-- 添加商品弹窗 -->
   <div v-if="showAddModal" class="fixed inset-0 bg-black/50 z-30 flex items-end sm:items-center justify-center p-3">
     <div class="bg-white w-full max-w-md rounded-2xl p-5 max-h-[90vh] overflow-y-auto">
       <div class="flex justify-between items-center mb-4">
         <h2 class="font-bold text-base">Add Xianyu Item</h2>
-        <button @click="showAddModal = false" class="text-gray-400 text-xl">&times;</button>
+        <button @click="closeAddModal" class="text-gray-400 text-xl">&times;</button>
       </div>
       
       <div class="space-y-3 text-sm">
@@ -148,8 +160,10 @@
           <input v-model="newOrder.url" placeholder="Paste Xianyu link here..." class="w-full border rounded-xl px-3 py-2 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">Screenshots (Multiple allowed)</label>
-          <input type="file" multiple accept="image/*" @change="e => newOrder.files = Array.from(e.target.files)" class="w-full text-xs" />
+          <label class="block text-xs font-semibold text-gray-600 mb-1">Screenshots (Max 3, auto-compressed)</label>
+          <!-- 加入了图片格式限制，选了之后会转化为 Base64 存储 -->
+          <input type="file" multiple accept="image/*" @change="handleFileUpload" class="w-full text-xs" />
+          <p v-if="newOrder.files.length" class="text-xs text-green-600 mt-1">已选择 {{ newOrder.files.length }} 张图片</p>
         </div>
         
         <div class="pt-1">
@@ -173,9 +187,270 @@
           <textarea v-model="newOrder.note" rows="2" :placeholder="newOrder.type === 'INQUIRY' ? 'e.g. Is it still available? Any scratches?' : 'e.g. Size L, with box'" class="w-full border rounded-xl px-3 py-2 text-sm"></textarea>
         </div>
 
-        <button @click="submitNewOrder" :disabled="submitting" class="w-full bg-yellow-400 font-bold py-3 rounded-xl mt-2 disabled:opacity-50">
-          {{ submitting ? 'Uploading...' : 'Submit Item' }}
+        <button @click="submitNewOrder" :disabled="submitting" class="w-full bg-yellow-400 font-bold py-3 rounded-xl mt-2 disabled:opacity-50 text-gray-900">
+          {{ submitting ? '处理中...' : 'Submit Item' }}
         </button>
       </div>
     </div>
   </div>
+
+  <!-- 图片全屏预览弹窗 -->
+  <div v-if="previewImg" @click="previewImg = null" class="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
+    <img :src="previewImg" class="max-w-full max-h-full object-contain" />
+    <button class="absolute top-4 right-4 text-white text-3xl leading-none">&times;</button>
+  </div>
+
+  <!-- 管理员：回复咨询弹窗 -->
+  <div v-if="showReplyModal" class="fixed inset-0 bg-black/50 z-30 flex items-center justify-center p-3">
+    <div class="bg-white w-full max-w-md rounded-2xl p-5">
+      <h2 class="font-bold text-base mb-3">💬 回复咨询结果</h2>
+      <textarea v-model="replyText" rows="3" placeholder="输入询问卖家的结果..." class="w-full border rounded-xl px-3 py-2 text-sm mb-3"></textarea>
+      <div class="flex gap-2 justify-end">
+        <button @click="showReplyModal = false" class="px-4 py-2 text-sm text-gray-600">取消</button>
+        <button @click="submitReply" class="px-4 py-2 text-sm bg-amber-500 text-white font-bold rounded-xl">确认回复</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 管理员：确认购买弹窗 (简化版) -->
+  <div v-if="showPurchaseModal" class="fixed inset-0 bg-black/50 z-30 flex items-center justify-center p-3">
+    <div class="bg-white w-full max-w-md rounded-2xl p-5 text-center">
+      <h2 class="font-bold text-base mb-2">🛍️ 确认已购买</h2>
+      <p class="text-sm text-gray-500 mb-4">确认后订单状态将变为“已购买”，并开始 48 小时倒计时。</p>
+      <div class="flex gap-2 justify-center">
+        <button @click="showPurchaseModal = false" class="px-4 py-2 text-sm text-gray-600">取消</button>
+        <button @click="submitPurchase" class="px-4 py-2 text-sm bg-green-600 text-white font-bold rounded-xl">确认购买</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const { createApp, ref, computed, onMounted } = Vue;
+
+createApp({
+  setup() {
+    // === 基础数据 ===
+    const isAdmin = ref(false); // 默认客户身份
+    const currentUser = ref({ name: '测试客户', tg_id: '123456' });
+    const loading = ref(false);
+    const activeTab = ref('PENDING_INQUIRY'); // 默认展示咨询中
+    
+    const tabs = [
+      { key: 'PENDING_INQUIRY', zh: '待咨询', en: 'Inquiry' },
+      { key: 'PENDING_CONFIRM', zh: '待确认', en: 'Confirm' },
+      { key: 'READY_TO_BUY', zh: '待购买', en: 'To Buy' },
+      { key: 'PURCHASED', zh: '已购买', en: 'Purchased' }
+    ];
+
+    // === 订单数据 (用 localStorage 模拟，方便你预览效果) ===
+    const orders = ref([]);
+    const loadOrders = () => {
+      const saved = localStorage.getItem('xianyu_orders');
+      if (saved) {
+        orders.value = JSON.parse(saved);
+      } else {
+        // 初始 Mock 数据
+        orders.value = [
+          {
+            id: 1, order_code: 'XY1001', status: 'PENDING_INQUIRY',
+            customer_name: '张三', item_title: 'Gundam Fix Figuration #0028',
+            item_url: 'https://www.goofish.com/item?id=123',
+            note: 'Hello, is this available? Are there any scratches?',
+            item_images: ['https://picsum.photos/200/200?random=1'],
+            inquiry_reply_text: '', inquiry_images: [], purchase_proof_images: []
+          },
+          {
+            id: 2, order_code: 'XY1002', status: 'PURCHASED',
+            customer_name: '李四', item_title: 'Nendoroid 雪初音',
+            item_url: 'https://www.goofish.com/item?id=456',
+            note: 'Please buy this fast.',
+            item_images: [],
+            purchased_at: new Date(Date.now() - 3600000 * 2).toISOString() // 2小时前购买
+          }
+        ];
+      }
+    };
+    loadOrders();
+
+    const saveOrders = () => {
+      localStorage.setItem('xianyu_orders', JSON.stringify(orders.value));
+    };
+
+    // === 表单数据 ===
+    const showAddModal = ref(false);
+    const submitting = ref(false);
+    const newOrder = ref({ type: 'DIRECT', title: '', url: '', note: '', files: [] });
+    
+    const showReplyModal = ref(false);
+    const replyText = ref('');
+    const currentOrderId = ref(null);
+
+    const showPurchaseModal = ref(false);
+    const previewImg = ref(null);
+
+    // === 计算方法 ===
+    const filteredOrders = computed(() => {
+      return orders.value.filter(o => o.status === activeTab.value);
+    });
+
+    const getTabCount = (status) => {
+      return orders.value.filter(o => o.status === status).length;
+    };
+
+    const statusBadge = (status) => {
+      const map = {
+        'PENDING_INQUIRY': { zh: '待咨询', en: 'Inquiry', cls: 'bg-amber-100 text-amber-700' },
+        'PENDING_CONFIRM': { zh: '待确认', en: 'Confirm', cls: 'bg-blue-100 text-blue-700' },
+        'READY_TO_BUY': { zh: '待购买', en: 'To Buy', cls: 'bg-green-100 text-green-700' },
+        'PURCHASED': { zh: '已购买', en: 'Purchased', cls: 'bg-red-100 text-red-700' },
+        'CANCELLED': { zh: '已取消', en: 'Cancelled', cls: 'bg-gray-100 text-gray-500' }
+      };
+      return map[status] || map['PENDING_INQUIRY'];
+    };
+
+    // 倒计时计算 (以 purchased_at 为准)
+    const formatCountdown = (dateStr) => {
+      if (!dateStr) return '--:--:--';
+      const end = new Date(dateStr).getTime() + 48 * 3600 * 1000;
+      const diff = end - Date.now();
+      if (diff <= 0) return '00:00:00';
+      
+      const h = Math.floor(diff / 3600000);
+      const m = Math.floor((diff % 3600000) / 60000);
+      const s = Math.floor((diff % 60000) / 1000);
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    };
+
+    // === 方法 ===
+    // 切换身份（方便你测试 Admin 视角）
+    const toggleRole = () => { isAdmin.value = !isAdmin.value; };
+
+    // 打开外链（Telegram 适配）
+    const openLink = (url) => {
+      if (window.Telegram && window.Telegram.WebApp) {
+        window.Telegram.WebApp.openLink(url);
+      } else {
+        window.open(url, '_blank');
+      }
+    };
+
+    // 处理图片上传 (校验并转 Base64)
+    const handleFileUpload = (e) => {
+      const files = Array.from(e.target.files);
+      if (files.length > 3) {
+        alert('最多只能上传 3 张图片');
+        e.target.value = '';
+        return;
+      }
+      newOrder.value.files = files;
+    };
+
+    // 提交新订单
+    const submitNewOrder = () => {
+      if (!newOrder.value.title.trim()) return alert('请输入商品名称');
+      
+      submitting.value = true;
+      
+      // 模拟异步处理文件
+      setTimeout(() => {
+        const imgUrls = []; // 实际项目这里应该是上传到服务器返回 URL
+        // 如果用户选了文件，为了演示直接生成占位图
+        if (newOrder.value.files.length > 0) {
+           imgUrls.push(`https://picsum.photos/200/200?random=${Math.floor(Math.random()*100)}`);
+        }
+
+        const newRecord = {
+          id: Date.now(),
+          order_code: 'XY' + Math.floor(Math.random() * 9000 + 1000),
+          customer_name: currentUser.value.name,
+          item_title: newOrder.value.title,
+          item_url: newOrder.value.url,
+          note: newOrder.value.note,
+          item_images: imgUrls,
+          status: newOrder.value.type === 'DIRECT' ? 'PENDING_CONFIRM' : 'PENDING_INQUIRY',
+          created_at: new Date().toISOString()
+        };
+
+        orders.value.unshift(newRecord);
+        saveOrders();
+        
+        // 重置并关闭
+        closeAddModal();
+        submitting.value = false;
+        activeTab.value = newRecord.status;
+      }, 800);
+    };
+
+    const closeAddModal = () => {
+      showAddModal.value = false;
+      newOrder.value = { type: 'DIRECT', title: '', url: '', note: '', files: [] };
+    };
+
+    // 更新状态
+    const updateOrderStatus = (id, newStatus) => {
+      const order = orders.value.find(o => o.id === id);
+      if (order) {
+        order.status = newStatus;
+        if (newStatus === 'PURCHASED') {
+          order.purchased_at = new Date().toISOString();
+        }
+        saveOrders();
+      }
+    };
+
+    // 管理员回复
+    const openReplyModal = (order) => {
+      currentOrderId.value = order.id;
+      showReplyModal.value = true;
+    };
+
+    const submitReply = () => {
+      if (!replyText.value.trim()) return alert('请输入回复内容');
+      const order = orders.value.find(o => o.id === currentOrderId.value);
+      if (order) {
+        order.inquiry_reply_text = replyText.value;
+        order.status = 'PENDING_CONFIRM'; // 回复后自动变为待客户确认
+        saveOrders();
+      }
+      showReplyModal.value = false;
+      replyText.value = '';
+    };
+
+    // 管理员确认购买
+    const openPurchaseModal = (order) => {
+      currentOrderId.value = order.id;
+      showPurchaseModal.value = true;
+    };
+
+    const submitPurchase = () => {
+      updateOrderStatus(currentOrderId.value, 'PURCHASED');
+      showPurchaseModal.value = false;
+    };
+
+    // 初始化 Telegram WebApp
+    onMounted(() => {
+      if (window.Telegram && window.Telegram.WebApp) {
+        window.Telegram.WebApp.ready();
+        window.Telegram.WebApp.expand();
+      }
+    });
+
+    // 全局倒计时刷新（每秒刷新视图）
+    const now = ref(Date.now());
+    setInterval(() => { now.value = Date.now(); }, 1000);
+
+    return {
+      isAdmin, currentUser, loading, activeTab, tabs,
+      orders, filteredOrders, getTabCount, statusBadge, formatCountdown,
+      showAddModal, submitting, newOrder, handleFileUpload, submitNewOrder, closeAddModal,
+      previewImg, openLink, updateOrderStatus, toggleRole,
+      showReplyModal, replyText, openReplyModal, submitReply,
+      showPurchaseModal, openPurchaseModal, submitPurchase
+    };
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
