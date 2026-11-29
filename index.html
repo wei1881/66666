@@ -243,6 +243,35 @@
 (function () {
   'use strict';
 
+  // ===== 启动自检：依赖缺失时直接在页面上显示原因 =====
+  function fatal(msg) {
+    var el = document.getElementById('app');
+    if (!el) return;
+    el.innerHTML = '<div style="padding:24px;font-family:sans-serif;color:#b91c1c;font-size:13px;line-height:1.7">'
+      + '<b>页面初始化失败</b><br><br>'
+      + String(msg).replace(/</g, '&lt;')
+      + '</div>';
+  }
+
+  if (typeof Vue === 'undefined') {
+    fatal('Vue 未加载\n请检查 https://unpkg.com/vue@3/dist/vue.global.js 是否可访问（网络/代理/CDN 被墙）');
+    return;
+  }
+  if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+    fatal('Supabase SDK 未加载\n请检查 https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2 是否可访问');
+    return;
+  }
+
+  // 兜底：3 秒后如果页面仍是未编译的模板，说明挂载失败，提示看控制台
+  setTimeout(function () {
+    var el = document.getElementById('app');
+    if (el && el.innerHTML.indexOf('{{') !== -1) {
+      el.insertAdjacentHTML('afterbegin',
+        '<div style="position:fixed;top:0;left:0;right:0;z-index:999;background:#b91c1c;color:#fff;'
+        + 'padding:10px;font-size:12px;text-align:center">Vue 未成功挂载，请按 F12 查看控制台报错</div>');
+    }
+  }, 3000);
+
   const { createApp, ref, computed, onMounted, onUnmounted } = Vue;
 
   // ===== Supabase 配置 =====
