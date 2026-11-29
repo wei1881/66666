@@ -4,21 +4,33 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Xianyu Shopping Agent</title>
-  
+
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
-  <!-- 引入 Supabase SDK -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  
+
   <style>
     body { background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .hide-scrollbar::-webkit-scrollbar { display: none; }
     .pb-safe { padding-bottom: calc(1.25rem + env(safe-area-inset-bottom)); }
+    /* 模态框入场动效 */
+    .modal-enter-active, .modal-leave-active { transition: opacity .18s ease; }
+    .modal-enter-from, .modal-leave-to { opacity: 0; }
+    .banner { animation: slideDown .2s ease; }
+    @keyframes slideDown { from { transform: translateY(-100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
   </style>
 </head>
 <body>
 <div id="app" class="max-w-md mx-auto min-h-screen pb-24 relative">
+
+  <!-- ===== 顶部提示条（错误/成功反馈） ===== -->
+  <transition name="modal">
+    <div v-if="banner" class="banner fixed top-0 left-0 right-0 z-[60] px-4 py-2 text-xs font-medium text-center"
+         :class="banner.type === 'error' ? 'bg-red-500 text-white' : 'bg-green-500 text-white'">
+      {{ banner.text }}
+    </div>
+  </transition>
 
   <header class="bg-white sticky top-0 z-20 shadow-sm px-4 py-3 flex justify-between items-center">
     <div>
@@ -30,7 +42,10 @@
       </p>
     </div>
     <div class="flex items-center gap-2">
-      <button @click="toggleRole" class="text-[10px] border px-2 py-1 rounded text-gray-500">切换身份</button>
+      <button v-if="canBeAdmin" @click="toggleRole"
+              class="text-[10px] border px-2 py-1 rounded text-gray-500">
+        切换身份
+      </button>
       <span v-if="isAdmin" class="text-[11px] bg-yellow-100 text-yellow-800 font-bold px-2.5 py-1 rounded-full">
         Admin
       </span>
@@ -63,8 +78,8 @@
           <span class="font-mono font-bold text-xs bg-gray-100 text-gray-700 px-2 py-0.5 rounded">#{{ order.order_code }}</span>
           <span v-if="isAdmin" class="text-xs text-blue-600 font-medium">👤 {{ order.customer_name || order.customer_tg_id }}</span>
         </div>
-        <span :class="['text-xs px-2.5 py-0.5 rounded-full font-medium', statusBadge(order.status).cls]">
-          {{ isAdmin ? statusBadge(order.status).zh : statusBadge(order.status).en }}
+        <span :class="['text-xs px-2.5 py-0.5 rounded-full font-medium', statusMap[order.status]?.cls || 'bg-gray-100 text-gray-500']">
+          {{ isAdmin ? (statusMap[order.status]?.zh || order.status) : (statusMap[order.status]?.en || order.status) }}
         </span>
       </div>
 
@@ -76,7 +91,7 @@
       </div>
 
       <h3 class="font-semibold text-gray-800 text-sm mb-1 break-words">{{ order.item_title }}</h3>
-      
+
       <a v-if="order.item_url" href="javascript:void(0)" @click="openLink(order.item_url)" class="text-xs text-blue-500 underline break-all block mb-2">
         {{ order.item_url }}
       </a>
@@ -90,7 +105,7 @@
              class="w-16 h-16 object-cover rounded-lg border cursor-pointer flex-shrink-0" />
       </div>
 
-      <div v-if="order.inquiry_reply_text || (order.inquiry_images && order.inquiry_images.length)" 
+      <div v-if="order.inquiry_reply_text || (order.inquiry_images && order.inquiry_images.length)"
            class="mt-2 bg-amber-50 border border-amber-200 rounded-xl p-3">
         <p class="text-xs font-bold text-amber-800 mb-1">
           {{ isAdmin ? '💬 已回复客户的咨询结果：' : '💬 Seller Inquiry Result:' }}
@@ -112,20 +127,20 @@
 
       <div class="mt-3 pt-2 border-t flex gap-2 justify-end">
         <template v-if="!isAdmin && order.status === 'PENDING_CONFIRM'">
-          <button @click="updateOrderStatus(order.id, 'CANCELLED')" class="px-3 py-1.5 rounded-xl text-xs bg-gray-100 text-gray-600 font-medium">
+          <button @click="updateOrderStatus(order, 'CANCELLED')" class="px-3 py-1.5 rounded-xl text-xs bg-gray-100 text-gray-600 font-medium">
             ❌ Cancel
           </button>
-          <button @click="updateOrderStatus(order.id, 'READY_TO_BUY')" class="px-4 py-1.5 rounded-xl text-xs bg-green-500 text-white font-bold shadow-sm">
+          <button @click="updateOrderStatus(order, 'READY_TO_BUY')" class="px-4 py-1.5 rounded-xl text-xs bg-green-500 text-white font-bold shadow-sm">
             ✅ Confirm Buy
           </button>
         </template>
 
-        <button v-if="isAdmin && order.status === 'PENDING_INQUIRY'" @click="openReplyModal(order)"
+        <button v-if="isAdmin && order.status === 'PENDING_INQUIRY'" @click="openModal('reply', order)"
                 class="px-3 py-1.5 rounded-xl text-xs bg-amber-500 text-white font-bold shadow-sm">
           💬 回复咨询结果
         </button>
 
-        <button v-if="isAdmin && (order.status === 'READY_TO_BUY' || order.status === 'PENDING_CONFIRM')" @click="openPurchaseModal(order)"
+        <button v-if="isAdmin && order.status === 'READY_TO_BUY'" @click="openModal('purchase', order)"
                 class="px-3 py-1.5 rounded-xl text-xs bg-green-600 text-white font-bold shadow-sm">
           🛍️ 确认已购买
         </button>
@@ -134,108 +149,151 @@
   </div>
 
   <div v-if="!isAdmin" class="fixed bottom-0 left-0 right-0 flex justify-center z-20 px-4 pb-safe pointer-events-none">
-    <button @click="showAddModal = true" class="w-full max-w-md bg-yellow-400 hover:bg-yellow-500 text-gray-900 font-bold py-3.5 rounded-2xl shadow-lg flex items-center justify-center gap-2 pointer-events-auto">
+    <button @click="openModal('add')" class="w-full max-w-md bg-yellow-400 hover:bg-yellow-500 text-gray-900 font-bold py-3.5 rounded-2xl shadow-lg flex items-center justify-center gap-2 pointer-events-auto">
       <span class="text-lg">+</span> Add Xianyu Item
     </button>
   </div>
 
-  <div v-if="showAddModal" class="fixed inset-0 bg-black/50 z-30 flex items-end sm:items-center justify-center p-3">
-    <div class="bg-white w-full max-w-md rounded-2xl p-5 max-h-[90vh] overflow-y-auto">
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="font-bold text-base">Add Xianyu Item</h2>
-        <button @click="closeAddModal" class="text-gray-400 text-xl">&times;</button>
-      </div>
-      
-      <div class="space-y-3 text-sm">
-        <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">Item Name / Description *</label>
-          <input v-model="newOrder.title" placeholder="e.g. Limited Anime Figure" class="w-full border rounded-xl px-3 py-2 text-sm" />
+  <!-- ====================================================== -->
+  <!-- 唯一模态遮罩：所有弹窗共用，打开新弹窗时自动关闭旧的    -->
+  <!-- ====================================================== -->
+  <transition name="modal">
+    <div v-if="activeModal" class="fixed inset-0 bg-black/50 z-30 flex items-end sm:items-center justify-center p-3"
+         @click.self="closeModal">
+
+      <!-- 新增商品 -->
+      <div v-if="activeModal === 'add'" class="bg-white w-full max-w-md rounded-2xl p-5 max-h-[90vh] overflow-y-auto">
+        <div class="flex justify-between items-center mb-4">
+          <h2 class="font-bold text-base">Add Xianyu Item</h2>
+          <button @click="closeModal" class="text-gray-400 text-xl leading-none">&times;</button>
         </div>
-        <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">Xianyu Link</label>
-          <input v-model="newOrder.url" placeholder="Paste Xianyu link here..." class="w-full border rounded-xl px-3 py-2 text-sm" />
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">Screenshots (Max 3, auto-compressed)</label>
-          <input type="file" multiple accept="image/*" @change="handleFileUpload" class="w-full text-xs" />
-          <p v-if="newOrder.files.length" class="text-xs text-green-600 mt-1">已选择 {{ newOrder.files.length }} 张图片</p>
-        </div>
-        
-        <div class="pt-1">
-          <label class="block text-xs font-semibold text-gray-600 mb-1.5">Order Option *</label>
-          <div class="grid grid-cols-2 gap-2">
-            <button type="button" @click="newOrder.type = 'DIRECT'"
-              :class="['p-2.5 rounded-xl border text-left text-xs', newOrder.type === 'DIRECT' ? 'border-yellow-500 bg-yellow-50 font-bold' : 'border-gray-200']">
-              🛒 100% Buy Now<br><span class="text-[10px] text-gray-500 font-normal">No inquiry needed</span>
-            </button>
-            <button type="button" @click="newOrder.type = 'INQUIRY'"
-              :class="['p-2.5 rounded-xl border text-left text-xs', newOrder.type === 'INQUIRY' ? 'border-amber-500 bg-amber-50 font-bold' : 'border-gray-200']">
-              💬 Ask Seller First<br><span class="text-[10px] text-gray-500 font-normal">Check stock/condition</span>
-            </button>
+
+        <div class="space-y-3 text-sm">
+          <div>
+            <label class="block text-xs font-semibold text-gray-600 mb-1">Item Name / Description *</label>
+            <input v-model="newOrder.title" placeholder="e.g. Limited Anime Figure" class="w-full border rounded-xl px-3 py-2 text-sm" />
           </div>
-        </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-600 mb-1">Xianyu Link</label>
+            <input v-model="newOrder.url" placeholder="Paste Xianyu link here..." class="w-full border rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-600 mb-1">Screenshots (Max 3, auto-compressed)</label>
+            <input type="file" multiple accept="image/*" @change="handleFileUpload" class="w-full text-xs" />
+            <p v-if="newOrder.files.length" class="text-xs text-green-600 mt-1">已选择 {{ newOrder.files.length }} 张图片</p>
+            <p v-if="uploadError" class="text-xs text-red-500 mt-1">{{ uploadError }}</p>
+          </div>
 
-        <div>
-          <label class="block text-xs font-semibold text-gray-600 mb-1">
-            {{ newOrder.type === 'INQUIRY' ? 'Questions for Seller *' : 'Specs / Size Note (Optional)' }}
-          </label>
-          <textarea v-model="newOrder.note" rows="2" :placeholder="newOrder.type === 'INQUIRY' ? 'e.g. Is it still available? Any scratches?' : 'e.g. Size L, with box'" class="w-full border rounded-xl px-3 py-2 text-sm"></textarea>
-        </div>
+          <div class="pt-1">
+            <label class="block text-xs font-semibold text-gray-600 mb-1.5">Order Option *</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" @click="newOrder.type = 'DIRECT'"
+                :class="['p-2.5 rounded-xl border text-left text-xs', newOrder.type === 'DIRECT' ? 'border-yellow-500 bg-yellow-50 font-bold' : 'border-gray-200']">
+                🛒 100% Buy Now<br><span class="text-[10px] text-gray-500 font-normal">No inquiry needed</span>
+              </button>
+              <button type="button" @click="newOrder.type = 'INQUIRY'"
+                :class="['p-2.5 rounded-xl border text-left text-xs', newOrder.type === 'INQUIRY' ? 'border-amber-500 bg-amber-50 font-bold' : 'border-gray-200']">
+                💬 Ask Seller First<br><span class="text-[10px] text-gray-500 font-normal">Check stock/condition</span>
+              </button>
+            </div>
+          </div>
 
-        <button @click="submitNewOrder" :disabled="submitting" class="w-full bg-yellow-400 font-bold py-3 rounded-xl mt-2 disabled:opacity-50 text-gray-900">
-          {{ submitting ? '处理中...' : 'Submit Item' }}
-        </button>
+          <div>
+            <label class="block text-xs font-semibold text-gray-600 mb-1">
+              {{ newOrder.type === 'INQUIRY' ? 'Questions for Seller *' : 'Specs / Size Note (Optional)' }}
+            </label>
+            <textarea v-model="newOrder.note" rows="2" :placeholder="newOrder.type === 'INQUIRY' ? 'e.g. Is it still available? Any scratches?' : 'e.g. Size L, with box'" class="w-full border rounded-xl px-3 py-2 text-sm"></textarea>
+          </div>
+
+          <button @click="submitNewOrder" :disabled="submitting" class="w-full bg-yellow-400 font-bold py-3 rounded-xl mt-2 disabled:opacity-50 text-gray-900">
+            {{ submitting ? '处理中...' : 'Submit Item' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 回复咨询 -->
+      <div v-else-if="activeModal === 'reply'" class="bg-white w-full max-w-md rounded-2xl p-5">
+        <div class="flex justify-between items-center mb-3">
+          <h2 class="font-bold text-base">💬 回复咨询结果</h2>
+          <button @click="closeModal" class="text-gray-400 text-xl leading-none">&times;</button>
+        </div>
+        <textarea v-model="replyText" rows="3" placeholder="输入询问卖家的结果..." class="w-full border rounded-xl px-3 py-2 text-sm mb-3"></textarea>
+        <div class="flex gap-2 justify-end">
+          <button @click="closeModal" class="px-4 py-2 text-sm text-gray-600">取消</button>
+          <button @click="submitReply" :disabled="submitting" class="px-4 py-2 text-sm bg-amber-500 text-white font-bold rounded-xl disabled:opacity-50">确认回复</button>
+        </div>
+      </div>
+
+      <!-- 确认购买 -->
+      <div v-else-if="activeModal === 'purchase'" class="bg-white w-full max-w-md rounded-2xl p-5 text-center">
+        <h2 class="font-bold text-base mb-2">🛍️ 确认已购买</h2>
+        <p class="text-sm text-gray-500 mb-4">确认后订单状态将变为"已购买"，并开始 48 小时倒计时。</p>
+        <div class="flex gap-2 justify-center">
+          <button @click="closeModal" class="px-4 py-2 text-sm text-gray-600">取消</button>
+          <button @click="submitPurchase" :disabled="submitting" class="px-4 py-2 text-sm bg-green-600 text-white font-bold rounded-xl disabled:opacity-50">确认购买</button>
+        </div>
       </div>
     </div>
-  </div>
+  </transition>
 
+  <!-- 图片预览 -->
   <div v-if="previewImg" @click="previewImg = null" class="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
     <img :src="previewImg" class="max-w-full max-h-full object-contain" />
     <button class="absolute top-4 right-4 text-white text-3xl leading-none">&times;</button>
   </div>
 
-  <div v-if="showReplyModal" class="fixed inset-0 bg-black/50 z-30 flex items-center justify-center p-3">
-    <div class="bg-white w-full max-w-md rounded-2xl p-5">
-      <h2 class="font-bold text-base mb-3">💬 回复咨询结果</h2>
-      <textarea v-model="replyText" rows="3" placeholder="输入询问卖家的结果..." class="w-full border rounded-xl px-3 py-2 text-sm mb-3"></textarea>
-      <div class="flex gap-2 justify-end">
-        <button @click="showReplyModal = false" class="px-4 py-2 text-sm text-gray-600">取消</button>
-        <button @click="submitReply" class="px-4 py-2 text-sm bg-amber-500 text-white font-bold rounded-xl">确认回复</button>
-      </div>
-    </div>
-  </div>
-
-  <div v-if="showPurchaseModal" class="fixed inset-0 bg-black/50 z-30 flex items-center justify-center p-3">
-    <div class="bg-white w-full max-w-md rounded-2xl p-5 text-center">
-      <h2 class="font-bold text-base mb-2">🛍️ 确认已购买</h2>
-      <p class="text-sm text-gray-500 mb-4">确认后订单状态将变为“已购买”，并开始 48 小时倒计时。</p>
-      <div class="flex gap-2 justify-center">
-        <button @click="showPurchaseModal = false" class="px-4 py-2 text-sm text-gray-600">取消</button>
-        <button @click="submitPurchase" class="px-4 py-2 text-sm bg-green-600 text-white font-bold rounded-xl">确认购买</button>
-      </div>
-    </div>
-  </div>
-
 </div>
 
 <script>
-const { createApp, ref, computed, onMounted } = Vue;
+const { createApp, ref, computed, onMounted, onUnmounted, watch } = Vue;
 
 // ==========================================
-// ⚠️ 请在这里填入你的 Supabase 项目配置！
+// ⚠️ Supabase 配置
 // ==========================================
-const supabaseUrl = 'https://neatmclqqfdjonlwtpxv.supabase.co'; 
-const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5lYXRtY2xxcWZkam9ubHd0cHh2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NjY0NTEsImV4cCI6MjExMTQ0MjQ1MX0.f7-Kp3K1uDk_DArxH52DT903v0csxn_Li5HiQGCvKMw'; 
+const supabaseUrl = 'https://neatmclqqfdjonlwtpxv.supabase.co';
+const supabaseKey = 'sb_publishable_2sTUcfz4DhsC7fAAdSsLvg_0O-UMoUu';
 const supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+
+// ==========================================
+// ⚠️ 管理员 TG ID 白名单（安全关键：仅用于前端显隐，
+//    真正的权限必须由 Supabase RLS 策略在数据库层强制执行）
+// ==========================================
+const ADMIN_TG_IDS = ['8218050707'];   // ← 改成你自己的 Telegram 数字 ID
 
 createApp({
   setup() {
-    // === 基础数据 ===
+    // ===== 身份 =====
     const isAdmin = ref(false);
-    const currentUser = ref({ name: '测试客户', tg_id: '123456' });
-    const loading = ref(true); // 默认开启 loading
+    const canBeAdmin = ref(false);
+    const currentUser = ref({ name: '访客', tg_id: '' });
+    const loading = ref(true);
     const activeTab = ref('PENDING_INQUIRY');
-    
+    const submitting = ref(false);
+
+    // ===== 顶部提示 =====
+    const banner = ref(null);
+    let bannerTimer = null;
+    const showBanner = (text, type = 'error') => {
+      banner.value = { text, type };
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => { banner.value = null; }, 3200);
+    };
+
+    // ===== 统一模态管理（修复三个弹窗同时打开导致全黑） =====
+    const activeModal = ref(null);       // null | 'add' | 'reply' | 'purchase'
+    const modalOrder = ref(null);
+    const openModal = (name, order = null) => {
+      modalOrder.value = order;
+      activeModal.value = name;          // 赋值即替换，旧弹窗自动关闭
+    };
+    const closeModal = () => {
+      activeModal.value = null;
+      modalOrder.value = null;
+      replyText.value = '';
+    };
+    // ESC 关闭
+    const onKeydown = (e) => { if (e.key === 'Escape' && activeModal.value) closeModal(); };
+
     const tabs = [
       { key: 'PENDING_INQUIRY', zh: '待咨询', en: 'Inquiry' },
       { key: 'PENDING_CONFIRM', zh: '待确认', en: 'Confirm' },
@@ -243,60 +301,81 @@ createApp({
       { key: 'PURCHASED', zh: '已购买', en: 'Purchased' }
     ];
 
-    // === 订单数据 ===
     const orders = ref([]);
-    
-    // 1. 从 Supabase 读取数据
+
+    // ===== 状态映射（提为常量，避免每次渲染重建对象） =====
+    const statusMap = {
+      'PENDING_INQUIRY': { zh: '待咨询', en: 'Inquiry', cls: 'bg-amber-100 text-amber-700' },
+      'PENDING_CONFIRM': { zh: '待确认', en: 'Confirm', cls: 'bg-blue-100 text-blue-700' },
+      'READY_TO_BUY':    { zh: '待购买', en: 'To Buy', cls: 'bg-green-100 text-green-700' },
+      'PURCHASED':       { zh: '已购买', en: 'Purchased', cls: 'bg-red-100 text-red-700' },
+      'CANCELLED':       { zh: '已取消', en: 'Cancelled', cls: 'bg-gray-100 text-gray-500' }
+    };
+
+    // ===== 状态机：合法流转白名单（防止非法跳转） =====
+    const ALLOWED_TRANSITIONS = {
+      'PENDING_INQUIRY': ['PENDING_CONFIRM', 'CANCELLED'],
+      'PENDING_CONFIRM': ['READY_TO_BUY', 'CANCELLED'],
+      'READY_TO_BUY':    ['PURCHASED', 'CANCELLED'],
+      'PURCHASED':       [],
+      'CANCELLED':       []
+    };
+    const canTransition = (from, to) => (ALLOWED_TRANSITIONS[from] || []).includes(to);
+
+    // ===== 读取 Telegram 用户 =====
+    const initTelegramUser = () => {
+      const tg = window.Telegram?.WebApp;
+      if (tg?.initDataUnsafe?.user) {
+        const u = tg.initDataUnsafe.user;
+        currentUser.value = {
+          name: [u.first_name, u.last_name].filter(Boolean).join(' ') || `user${u.id}`,
+          tg_id: String(u.id)
+        };
+      } else {
+        // 非 Telegram 环境：保留访客身份，管理员身份禁用（安全）
+        currentUser.value = { name: '访客（非 Telegram 环境）', tg_id: '' };
+      }
+      canBeAdmin.value = ADMIN_TG_IDS.includes(currentUser.value.tg_id);
+      isAdmin.value = canBeAdmin.value;
+    };
+
+    // ===== 查询：按角色过滤（客户只看自己的单） =====
     const loadOrders = async () => {
       loading.value = true;
-      const { data, error } = await supabase
-        .from('orders')
-        .select('*')
-        .order('created_at', { ascending: false }); // 最新提交的在前面
-        
-      if (error) {
-        console.error('获取订单失败:', error);
-        alert('无法连接云端数据库，请检查配置');
-      } else {
-        orders.value = data;
+      try {
+        let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
+        // 非管理员：只拉自己的订单（前端过滤；真正的隔离依赖 RLS）
+        if (!isAdmin.value && currentUser.value.tg_id) {
+          query = query.eq('customer_tg_id', currentUser.value.tg_id);
+        }
+        const { data, error } = await query;
+        if (error) throw error;
+        orders.value = data || [];
+      } catch (e) {
+        console.error('获取订单失败:', e);
+        showBanner('无法连接云端数据库，请检查网络或配置');
+        orders.value = [];
+      } finally {
+        loading.value = false;
       }
-      loading.value = false;
     };
-    loadOrders();
 
-    // === 表单数据 ===
-    const showAddModal = ref(false);
-    const submitting = ref(false);
+    // ===== 表单 =====
     const newOrder = ref({ type: 'DIRECT', title: '', url: '', note: '', files: [] });
-    
-    const showReplyModal = ref(false);
+    const uploadError = ref('');
     const replyText = ref('');
-    const currentOrderId = ref(null);
-
-    const showPurchaseModal = ref(false);
     const previewImg = ref(null);
 
-    // === 计算方法 ===
-    const filteredOrders = computed(() => {
-      return orders.value.filter(o => o.status === activeTab.value);
-    });
+    const filteredOrders = computed(() =>
+      orders.value.filter(o => o.status === activeTab.value));
 
-    const getTabCount = (status) => {
-      return orders.value.filter(o => o.status === status).length;
-    };
+    const getTabCount = (status) => orders.value.filter(o => o.status === status).length;
 
-    const statusBadge = (status) => {
-      const map = {
-        'PENDING_INQUIRY': { zh: '待咨询', en: 'Inquiry', cls: 'bg-amber-100 text-amber-700' },
-        'PENDING_CONFIRM': { zh: '待确认', en: 'Confirm', cls: 'bg-blue-100 text-blue-700' },
-        'READY_TO_BUY': { zh: '待购买', en: 'To Buy', cls: 'bg-green-100 text-green-700' },
-        'PURCHASED': { zh: '已购买', en: 'Purchased', cls: 'bg-red-100 text-red-700' },
-        'CANCELLED': { zh: '已取消', en: 'Cancelled', cls: 'bg-gray-100 text-gray-500' }
-      };
-      return map[status] || map['PENDING_INQUIRY'];
-    };
-
+    // ===== 倒计时（修复：依赖 now 触发重新计算） =====
+    const now = ref(Date.now());
+    let tickTimer = null;
     const formatCountdown = (dateStr) => {
+      void now.value;                     // 建立响应式依赖 ← 关键修复
       if (!dateStr) return '--:--:--';
       const end = new Date(dateStr).getTime() + 48 * 3600 * 1000;
       const diff = end - Date.now();
@@ -307,151 +386,207 @@ createApp({
       return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     };
 
-    // === 方法 ===
-    const toggleRole = () => { isAdmin.value = !isAdmin.value; };
+    const toggleRole = () => {
+      if (!canBeAdmin.value) {
+        showBanner('无管理员权限');
+        return;
+      }
+      isAdmin.value = !isAdmin.value;
+      activeTab.value = 'PENDING_INQUIRY';
+      loadOrders();
+    };
 
     const openLink = (url) => {
-      if (window.Telegram && window.Telegram.WebApp) {
+      if (window.Telegram?.WebApp?.openLink) {
         window.Telegram.WebApp.openLink(url);
       } else {
-        window.open(url, '_blank');
+        window.open(url, '_blank', 'noopener');
       }
     };
 
+    // ===== 图片压缩 + 上传 =====
+    const compressImage = (file, maxSize = 1280, quality = 0.82) => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          let { width, height } = img;
+          if (width > maxSize || height > maxSize) {
+            const ratio = Math.min(maxSize / width, maxSize / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+          canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('压缩失败')), 'image/jpeg', quality);
+        };
+        img.onerror = () => reject(new Error('图片解码失败'));
+        img.src = ev.target.result;
+      };
+      reader.onerror = () => reject(new Error('读取文件失败'));
+      reader.readAsDataURL(file);
+    });
+
+    const uploadImages = async (files) => {
+      const urls = [];
+      for (const file of files) {
+        const blob = await compressImage(file);
+        const ext = 'jpg';
+        const path = `orders/${currentUser.value.tg_id || 'guest'}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
+        const { error } = await supabase.storage.from('order-images').upload(path, blob, { contentType: 'image/jpeg' });
+        if (error) throw error;
+        const { data } = supabase.storage.from('order-images').getPublicUrl(path);
+        urls.push(data.publicUrl);
+      }
+      return urls;
+    };
+
     const handleFileUpload = (e) => {
+      uploadError.value = '';
       const files = Array.from(e.target.files);
       if (files.length > 3) {
-        alert('最多只能上传 3 张图片');
+        uploadError.value = '最多只能上传 3 张图片';
         e.target.value = '';
+        newOrder.value.files = [];
+        return;
+      }
+      const tooBig = files.find(f => f.size > 10 * 1024 * 1024);
+      if (tooBig) {
+        uploadError.value = '单张图片不能超过 10MB';
+        e.target.value = '';
+        newOrder.value.files = [];
         return;
       }
       newOrder.value.files = files;
     };
 
-    // 2. 提交订单到 Supabase
+    // ===== 提交订单 =====
     const submitNewOrder = async () => {
-      if (!newOrder.value.title.trim()) return alert('请输入商品名称');
+      if (!newOrder.value.title.trim()) {
+        showBanner('请输入商品名称');
+        return;
+      }
+      if (newOrder.value.type === 'INQUIRY' && !newOrder.value.note.trim()) {
+        showBanner('请填写要咨询卖家的问题');
+        return;
+      }
       submitting.value = true;
-      
-      // 模拟处理图片 (后续需接入 Supabase Storage)
-      const imgUrls = [];
-      if (newOrder.value.files.length > 0) {
-         imgUrls.push(`https://picsum.photos/200/200?random=${Math.floor(Math.random()*100)}`);
-      }
-
-      const newRecord = {
-        order_code: 'XY' + Math.floor(Math.random() * 9000 + 1000),
-        customer_name: currentUser.value.name,
-        customer_tg_id: currentUser.value.tg_id,
-        item_title: newOrder.value.title,
-        item_url: newOrder.value.url,
-        note: newOrder.value.note,
-        item_images: imgUrls, // jsonb 字段直接传数组
-        status: newOrder.value.type === 'DIRECT' ? 'PENDING_CONFIRM' : 'PENDING_INQUIRY',
-      };
-
-      // 发起云端插入请求
-      const { data, error } = await supabase
-        .from('orders')
-        .insert([newRecord])
-        .select();
-
-      if (error) {
-        alert('提交失败，请检查网络');
-        console.error(error);
-      } else {
-        orders.value.unshift(data[0]); // 把最新生成的记录放到页面顶部
-        closeAddModal();
+      try {
+        let imgUrls = [];
+        if (newOrder.value.files.length) {
+          imgUrls = await uploadImages(newOrder.value.files);   // 真实上传
+        }
+        const newRecord = {
+          // order_code 由数据库生成（见 SQL 建议），这里不再用 Math.random
+          customer_name: currentUser.value.name,
+          customer_tg_id: currentUser.value.tg_id,
+          item_title: newOrder.value.title.trim(),
+          item_url: newOrder.value.url.trim(),
+          note: newOrder.value.note.trim(),
+          item_images: imgUrls,
+          status: newOrder.value.type === 'DIRECT' ? 'PENDING_CONFIRM' : 'PENDING_INQUIRY'
+        };
+        const { data, error } = await supabase.from('orders').insert([newRecord]).select();
+        if (error) throw error;
+        orders.value.unshift(data[0]);
+        closeModal();
         activeTab.value = data[0].status;
-      }
-      submitting.value = false;
-    };
-
-    const closeAddModal = () => {
-      showAddModal.value = false;
-      newOrder.value = { type: 'DIRECT', title: '', url: '', note: '', files: [] };
-    };
-
-    // 3. 更新订单状态到 Supabase
-    const updateOrderStatus = async (id, newStatus) => {
-      const updateData = { status: newStatus };
-      if (newStatus === 'PURCHASED') {
-        updateData.purchased_at = new Date().toISOString();
-      }
-
-      const { error } = await supabase
-        .from('orders')
-        .update(updateData)
-        .eq('id', id);
-
-      if (!error) {
-        // 同步更新页面本地状态
-        const order = orders.value.find(o => o.id === id);
-        if (order) {
-          Object.assign(order, updateData);
-        }
+        showBanner('提交成功', 'success');
+      } catch (e) {
+        console.error(e);
+        showBanner('提交失败：' + (e.message || '请检查网络'));
+      } finally {
+        submitting.value = false;
       }
     };
 
-    const openReplyModal = (order) => {
-      currentOrderId.value = order.id;
-      showReplyModal.value = true;
+    // ===== 状态更新（带合法流转校验 + 错误反馈） =====
+    const updateOrderStatus = async (order, newStatus) => {
+      if (!canTransition(order.status, newStatus)) {
+        showBanner(`不允许从「${statusMap[order.status]?.zh || order.status}」变更为「${statusMap[newStatus]?.zh || newStatus}」`);
+        return;
+      }
+      submitting.value = true;
+      try {
+        const updateData = { status: newStatus };
+        if (newStatus === 'PURCHASED') updateData.purchased_at = new Date().toISOString();
+        const { error } = await supabase.from('orders').update(updateData).eq('id', order.id);
+        if (error) throw error;
+        Object.assign(order, updateData);
+        showBanner('操作成功', 'success');
+      } catch (e) {
+        console.error(e);
+        showBanner('操作失败：' + (e.message || '请重试'));
+      } finally {
+        submitting.value = false;
+      }
     };
 
-    // 4. 管理员回复到 Supabase
+    // ===== 回复咨询 =====
     const submitReply = async () => {
-      if (!replyText.value.trim()) return alert('请输入回复内容');
-      
-      const updateData = {
-        inquiry_reply_text: replyText.value,
-        status: 'PENDING_CONFIRM' // 回复后自动转为待客户确认
-      };
-
-      const { error } = await supabase
-        .from('orders')
-        .update(updateData)
-        .eq('id', currentOrderId.value);
-
-      if (!error) {
-        const order = orders.value.find(o => o.id === currentOrderId.value);
-        if (order) {
-          Object.assign(order, updateData);
-        }
-        showReplyModal.value = false;
-        replyText.value = '';
-      } else {
-        alert('回复失败');
+      if (!replyText.value.trim()) {
+        showBanner('请输入回复内容');
+        return;
+      }
+      if (!modalOrder.value) return;
+      const order = modalOrder.value;
+      if (!canTransition(order.status, 'PENDING_CONFIRM')) {
+        showBanner('当前订单状态不允许回复咨询');
+        return;
+      }
+      submitting.value = true;
+      try {
+        const updateData = { inquiry_reply_text: replyText.value.trim(), status: 'PENDING_CONFIRM' };
+        const { error } = await supabase.from('orders').update(updateData).eq('id', order.id);
+        if (error) throw error;
+        Object.assign(order, updateData);
+        closeModal();
+        showBanner('回复成功', 'success');
+      } catch (e) {
+        console.error(e);
+        showBanner('回复失败：' + (e.message || '请重试'));
+      } finally {
+        submitting.value = false;
       }
     };
 
-    const openPurchaseModal = (order) => {
-      currentOrderId.value = order.id;
-      showPurchaseModal.value = true;
+    // ===== 确认购买 =====
+    const submitPurchase = async () => {
+      if (!modalOrder.value) return;
+      const order = modalOrder.value;
+      await updateOrderStatus(order, 'PURCHASED');
+      if (order.status === 'PURCHASED') closeModal();
     };
 
-    const submitPurchase = () => {
-      updateOrderStatus(currentOrderId.value, 'PURCHASED');
-      showPurchaseModal.value = false;
-    };
-
-    // 初始化 Telegram WebApp
+    // ===== 生命周期 =====
     onMounted(() => {
-      if (window.Telegram && window.Telegram.WebApp) {
-        window.Telegram.WebApp.ready();
-        window.Telegram.WebApp.expand();
+      const tg = window.Telegram?.WebApp;
+      if (tg) {
+        tg.ready();
+        tg.expand();
       }
+      initTelegramUser();
+      loadOrders();
+      tickTimer = setInterval(() => { now.value = Date.now(); }, 1000);
+      window.addEventListener('keydown', onKeydown);
     });
 
-    const now = ref(Date.now());
-    setInterval(() => { now.value = Date.now(); }, 1000);
+    onUnmounted(() => {
+      clearInterval(tickTimer);
+      clearTimeout(bannerTimer);
+      window.removeEventListener('keydown', onKeydown);
+    });
 
     return {
-      isAdmin, currentUser, loading, activeTab, tabs,
-      orders, filteredOrders, getTabCount, statusBadge, formatCountdown,
-      showAddModal, submitting, newOrder, handleFileUpload, submitNewOrder, closeAddModal,
+      isAdmin, canBeAdmin, currentUser, loading, activeTab, tabs, submitting,
+      orders, filteredOrders, getTabCount, statusMap, formatCountdown,
+      activeModal, modalOrder, openModal, closeModal,
+      newOrder, uploadError, handleFileUpload, submitNewOrder,
       previewImg, openLink, updateOrderStatus, toggleRole,
-      showReplyModal, replyText, openReplyModal, submitReply,
-      showPurchaseModal, openPurchaseModal, submitPurchase
+      replyText, submitReply, submitPurchase,
+      banner
     };
   }
 }).mount('#app');
