@@ -279,13 +279,20 @@
   const SUPABASE_KEY = 'sb_publishable_2sTUcfz4DhsC7fAAdSsLvg_0O-UMoUu';
 
   // 关键：变量名改为 sb，不再与 window.supabase 重名
-  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  let sb;
+  try {
+    sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  } catch (err) {
+    fatal('Supabase 初始化失败：\n' + (err && (err.stack || err.message) || err));
+    return;
+  }
 
   // ===== 管理员 TG ID 白名单 =====
   // 仅用于前端显隐；真正的权限由 Supabase RLS 在数据库层强制
   const ADMIN_TG_IDS = ['8218050707'];
 
-  createApp({
+  try {
+    createApp({
     setup() {
       // ===== 身份 =====
       const isAdmin = ref(false);
@@ -612,6 +619,9 @@
       };
     }
   }).mount('#app');
+  } catch (err) {
+    fatal('运行时错误：\n' + (err && (err.stack || err.message) || err));
+  }
 })();
 </script>
 </body>
