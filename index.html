@@ -14,7 +14,6 @@
     body { background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .hide-scrollbar::-webkit-scrollbar { display: none; }
     .pb-safe { padding-bottom: calc(1.25rem + env(safe-area-inset-bottom)); }
-    /* 模态框入场动效 */
     .modal-enter-active, .modal-leave-active { transition: opacity .18s ease; }
     .modal-enter-from, .modal-leave-to { opacity: 0; }
     .banner { animation: slideDown .2s ease; }
@@ -24,7 +23,6 @@
 <body>
 <div id="app" class="max-w-md mx-auto min-h-screen pb-24 relative">
 
-  <!-- ===== 顶部提示条（错误/成功反馈） ===== -->
   <transition name="modal">
     <div v-if="banner" class="banner fixed top-0 left-0 right-0 z-[60] px-4 py-2 text-xs font-medium text-center"
          :class="banner.type === 'error' ? 'bg-red-500 text-white' : 'bg-green-500 text-white'">
@@ -154,14 +152,10 @@
     </button>
   </div>
 
-  <!-- ====================================================== -->
-  <!-- 唯一模态遮罩：所有弹窗共用，打开新弹窗时自动关闭旧的    -->
-  <!-- ====================================================== -->
   <transition name="modal">
     <div v-if="activeModal" class="fixed inset-0 bg-black/50 z-30 flex items-end sm:items-center justify-center p-3"
          @click.self="closeModal">
 
-      <!-- 新增商品 -->
       <div v-if="activeModal === 'add'" class="bg-white w-full max-w-md rounded-2xl p-5 max-h-[90vh] overflow-y-auto">
         <div class="flex justify-between items-center mb-4">
           <h2 class="font-bold text-base">Add Xianyu Item</h2>
@@ -211,7 +205,6 @@
         </div>
       </div>
 
-      <!-- 回复咨询 -->
       <div v-else-if="activeModal === 'reply'" class="bg-white w-full max-w-md rounded-2xl p-5">
         <div class="flex justify-between items-center mb-3">
           <h2 class="font-bold text-base">💬 回复咨询结果</h2>
@@ -224,7 +217,6 @@
         </div>
       </div>
 
-      <!-- 确认购买 -->
       <div v-else-if="activeModal === 'purchase'" class="bg-white w-full max-w-md rounded-2xl p-5 text-center">
         <h2 class="font-bold text-base mb-2">🛍️ 确认已购买</h2>
         <p class="text-sm text-gray-500 mb-4">确认后订单状态将变为"已购买"，并开始 48 小时倒计时。</p>
@@ -236,7 +228,6 @@
     </div>
   </transition>
 
-  <!-- 图片预览 -->
   <div v-if="previewImg" @click="previewImg = null" class="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
     <img :src="previewImg" class="max-w-full max-h-full object-contain" />
     <button class="absolute top-4 right-4 text-white text-3xl leading-none">&times;</button>
@@ -245,351 +236,354 @@
 </div>
 
 <script>
-const { createApp, ref, computed, onMounted, onUnmounted, watch } = Vue;
+/*
+ * 用 IIFE 包裹整个应用脚本，避免与 CDN 注入的全局变量冲突
+ * （之前的报错：Identifier 'supabase' has already been declared）
+ */
+(function () {
+  'use strict';
 
-// ==========================================
-// ⚠️ Supabase 配置
-// ==========================================
-const supabaseUrl = 'https://neatmclqqfdjonlwtpxv.supabase.co';
-const supabaseKey = 'sb_publishable_2sTUcfz4DhsC7fAAdSsLvg_0O-UMoUu';
-const supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+  const { createApp, ref, computed, onMounted, onUnmounted } = Vue;
 
-// ==========================================
-// ⚠️ 管理员 TG ID 白名单（安全关键：仅用于前端显隐，
-//    真正的权限必须由 Supabase RLS 策略在数据库层强制执行）
-// ==========================================
-const ADMIN_TG_IDS = ['8218050707'];   // ← 改成你自己的 Telegram 数字 ID
+  // ===== Supabase 配置 =====
+  const SUPABASE_URL = 'https://neatmclqqfdjonlwtpxv.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_2sTUcfz4DhsC7fAAdSsLvg_0O-UMoUu';
 
-createApp({
-  setup() {
-    // ===== 身份 =====
-    const isAdmin = ref(false);
-    const canBeAdmin = ref(false);
-    const currentUser = ref({ name: '访客', tg_id: '' });
-    const loading = ref(true);
-    const activeTab = ref('PENDING_INQUIRY');
-    const submitting = ref(false);
+  // 关键：变量名改为 sb，不再与 window.supabase 重名
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-    // ===== 顶部提示 =====
-    const banner = ref(null);
-    let bannerTimer = null;
-    const showBanner = (text, type = 'error') => {
-      banner.value = { text, type };
-      clearTimeout(bannerTimer);
-      bannerTimer = setTimeout(() => { banner.value = null; }, 3200);
-    };
+  // ===== 管理员 TG ID 白名单 =====
+  // 仅用于前端显隐；真正的权限由 Supabase RLS 在数据库层强制
+  const ADMIN_TG_IDS = ['8218050707'];
 
-    // ===== 统一模态管理（修复三个弹窗同时打开导致全黑） =====
-    const activeModal = ref(null);       // null | 'add' | 'reply' | 'purchase'
-    const modalOrder = ref(null);
-    const openModal = (name, order = null) => {
-      modalOrder.value = order;
-      activeModal.value = name;          // 赋值即替换，旧弹窗自动关闭
-    };
-    const closeModal = () => {
-      activeModal.value = null;
-      modalOrder.value = null;
-      replyText.value = '';
-    };
-    // ESC 关闭
-    const onKeydown = (e) => { if (e.key === 'Escape' && activeModal.value) closeModal(); };
+  createApp({
+    setup() {
+      // ===== 身份 =====
+      const isAdmin = ref(false);
+      const canBeAdmin = ref(false);
+      const currentUser = ref({ name: '访客', tg_id: '' });
+      const loading = ref(true);
+      const activeTab = ref('PENDING_INQUIRY');
+      const submitting = ref(false);
 
-    const tabs = [
-      { key: 'PENDING_INQUIRY', zh: '待咨询', en: 'Inquiry' },
-      { key: 'PENDING_CONFIRM', zh: '待确认', en: 'Confirm' },
-      { key: 'READY_TO_BUY', zh: '待购买', en: 'To Buy' },
-      { key: 'PURCHASED', zh: '已购买', en: 'Purchased' }
-    ];
-
-    const orders = ref([]);
-
-    // ===== 状态映射（提为常量，避免每次渲染重建对象） =====
-    const statusMap = {
-      'PENDING_INQUIRY': { zh: '待咨询', en: 'Inquiry', cls: 'bg-amber-100 text-amber-700' },
-      'PENDING_CONFIRM': { zh: '待确认', en: 'Confirm', cls: 'bg-blue-100 text-blue-700' },
-      'READY_TO_BUY':    { zh: '待购买', en: 'To Buy', cls: 'bg-green-100 text-green-700' },
-      'PURCHASED':       { zh: '已购买', en: 'Purchased', cls: 'bg-red-100 text-red-700' },
-      'CANCELLED':       { zh: '已取消', en: 'Cancelled', cls: 'bg-gray-100 text-gray-500' }
-    };
-
-    // ===== 状态机：合法流转白名单（防止非法跳转） =====
-    const ALLOWED_TRANSITIONS = {
-      'PENDING_INQUIRY': ['PENDING_CONFIRM', 'CANCELLED'],
-      'PENDING_CONFIRM': ['READY_TO_BUY', 'CANCELLED'],
-      'READY_TO_BUY':    ['PURCHASED', 'CANCELLED'],
-      'PURCHASED':       [],
-      'CANCELLED':       []
-    };
-    const canTransition = (from, to) => (ALLOWED_TRANSITIONS[from] || []).includes(to);
-
-    // ===== 读取 Telegram 用户 =====
-    const initTelegramUser = () => {
-      const tg = window.Telegram?.WebApp;
-      if (tg?.initDataUnsafe?.user) {
-        const u = tg.initDataUnsafe.user;
-        currentUser.value = {
-          name: [u.first_name, u.last_name].filter(Boolean).join(' ') || `user${u.id}`,
-          tg_id: String(u.id)
-        };
-      } else {
-        // 非 Telegram 环境：保留访客身份，管理员身份禁用（安全）
-        currentUser.value = { name: '访客（非 Telegram 环境）', tg_id: '' };
-      }
-      canBeAdmin.value = ADMIN_TG_IDS.includes(currentUser.value.tg_id);
-      isAdmin.value = canBeAdmin.value;
-    };
-
-    // ===== 查询：按角色过滤（客户只看自己的单） =====
-    const loadOrders = async () => {
-      loading.value = true;
-      try {
-        let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
-        // 非管理员：只拉自己的订单（前端过滤；真正的隔离依赖 RLS）
-        if (!isAdmin.value && currentUser.value.tg_id) {
-          query = query.eq('customer_tg_id', currentUser.value.tg_id);
-        }
-        const { data, error } = await query;
-        if (error) throw error;
-        orders.value = data || [];
-      } catch (e) {
-        console.error('获取订单失败:', e);
-        showBanner('无法连接云端数据库，请检查网络或配置');
-        orders.value = [];
-      } finally {
-        loading.value = false;
-      }
-    };
-
-    // ===== 表单 =====
-    const newOrder = ref({ type: 'DIRECT', title: '', url: '', note: '', files: [] });
-    const uploadError = ref('');
-    const replyText = ref('');
-    const previewImg = ref(null);
-
-    const filteredOrders = computed(() =>
-      orders.value.filter(o => o.status === activeTab.value));
-
-    const getTabCount = (status) => orders.value.filter(o => o.status === status).length;
-
-    // ===== 倒计时（修复：依赖 now 触发重新计算） =====
-    const now = ref(Date.now());
-    let tickTimer = null;
-    const formatCountdown = (dateStr) => {
-      void now.value;                     // 建立响应式依赖 ← 关键修复
-      if (!dateStr) return '--:--:--';
-      const end = new Date(dateStr).getTime() + 48 * 3600 * 1000;
-      const diff = end - Date.now();
-      if (diff <= 0) return '00:00:00';
-      const h = Math.floor(diff / 3600000);
-      const m = Math.floor((diff % 3600000) / 60000);
-      const s = Math.floor((diff % 60000) / 1000);
-      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    };
-
-    const toggleRole = () => {
-      if (!canBeAdmin.value) {
-        showBanner('无管理员权限');
-        return;
-      }
-      isAdmin.value = !isAdmin.value;
-      activeTab.value = 'PENDING_INQUIRY';
-      loadOrders();
-    };
-
-    const openLink = (url) => {
-      if (window.Telegram?.WebApp?.openLink) {
-        window.Telegram.WebApp.openLink(url);
-      } else {
-        window.open(url, '_blank', 'noopener');
-      }
-    };
-
-    // ===== 图片压缩 + 上传 =====
-    const compressImage = (file, maxSize = 1280, quality = 0.82) => new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = () => {
-          let { width, height } = img;
-          if (width > maxSize || height > maxSize) {
-            const ratio = Math.min(maxSize / width, maxSize / height);
-            width = Math.round(width * ratio);
-            height = Math.round(height * ratio);
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-          canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('压缩失败')), 'image/jpeg', quality);
-        };
-        img.onerror = () => reject(new Error('图片解码失败'));
-        img.src = ev.target.result;
+      // ===== 顶部提示 =====
+      const banner = ref(null);
+      let bannerTimer = null;
+      const showBanner = (text, type = 'error') => {
+        banner.value = { text, type };
+        clearTimeout(bannerTimer);
+        bannerTimer = setTimeout(() => { banner.value = null; }, 3200);
       };
-      reader.onerror = () => reject(new Error('读取文件失败'));
-      reader.readAsDataURL(file);
-    });
 
-    const uploadImages = async (files) => {
-      const urls = [];
-      for (const file of files) {
-        const blob = await compressImage(file);
-        const ext = 'jpg';
-        const path = `orders/${currentUser.value.tg_id || 'guest'}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-        const { error } = await supabase.storage.from('order-images').upload(path, blob, { contentType: 'image/jpeg' });
-        if (error) throw error;
-        const { data } = supabase.storage.from('order-images').getPublicUrl(path);
-        urls.push(data.publicUrl);
-      }
-      return urls;
-    };
+      // ===== 统一模态管理 =====
+      const activeModal = ref(null);
+      const modalOrder = ref(null);
+      const openModal = (name, order = null) => {
+        modalOrder.value = order;
+        activeModal.value = name;
+      };
+      const closeModal = () => {
+        activeModal.value = null;
+        modalOrder.value = null;
+        replyText.value = '';
+      };
+      const onKeydown = (e) => { if (e.key === 'Escape' && activeModal.value) closeModal(); };
 
-    const handleFileUpload = (e) => {
-      uploadError.value = '';
-      const files = Array.from(e.target.files);
-      if (files.length > 3) {
-        uploadError.value = '最多只能上传 3 张图片';
-        e.target.value = '';
-        newOrder.value.files = [];
-        return;
-      }
-      const tooBig = files.find(f => f.size > 10 * 1024 * 1024);
-      if (tooBig) {
-        uploadError.value = '单张图片不能超过 10MB';
-        e.target.value = '';
-        newOrder.value.files = [];
-        return;
-      }
-      newOrder.value.files = files;
-    };
+      const tabs = [
+        { key: 'PENDING_INQUIRY', zh: '待咨询', en: 'Inquiry' },
+        { key: 'PENDING_CONFIRM', zh: '待确认', en: 'Confirm' },
+        { key: 'READY_TO_BUY',    zh: '待购买', en: 'To Buy' },
+        { key: 'PURCHASED',       zh: '已购买', en: 'Purchased' }
+      ];
 
-    // ===== 提交订单 =====
-    const submitNewOrder = async () => {
-      if (!newOrder.value.title.trim()) {
-        showBanner('请输入商品名称');
-        return;
-      }
-      if (newOrder.value.type === 'INQUIRY' && !newOrder.value.note.trim()) {
-        showBanner('请填写要咨询卖家的问题');
-        return;
-      }
-      submitting.value = true;
-      try {
-        let imgUrls = [];
-        if (newOrder.value.files.length) {
-          imgUrls = await uploadImages(newOrder.value.files);   // 真实上传
+      const orders = ref([]);
+
+      const statusMap = {
+        'PENDING_INQUIRY': { zh: '待咨询', en: 'Inquiry',   cls: 'bg-amber-100 text-amber-700' },
+        'PENDING_CONFIRM': { zh: '待确认', en: 'Confirm',   cls: 'bg-blue-100 text-blue-700' },
+        'READY_TO_BUY':    { zh: '待购买', en: 'To Buy',    cls: 'bg-green-100 text-green-700' },
+        'PURCHASED':       { zh: '已购买', en: 'Purchased', cls: 'bg-red-100 text-red-700' },
+        'CANCELLED':       { zh: '已取消', en: 'Cancelled', cls: 'bg-gray-100 text-gray-500' }
+      };
+
+      const ALLOWED_TRANSITIONS = {
+        'PENDING_INQUIRY': ['PENDING_CONFIRM', 'CANCELLED'],
+        'PENDING_CONFIRM': ['READY_TO_BUY', 'CANCELLED'],
+        'READY_TO_BUY':    ['PURCHASED', 'CANCELLED'],
+        'PURCHASED':       [],
+        'CANCELLED':       []
+      };
+      const canTransition = (from, to) => (ALLOWED_TRANSITIONS[from] || []).includes(to);
+
+      // ===== Telegram 用户 =====
+      const initTelegramUser = () => {
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) {
+          const u = tg.initDataUnsafe.user;
+          currentUser.value = {
+            name: [u.first_name, u.last_name].filter(Boolean).join(' ') || ('user' + u.id),
+            tg_id: String(u.id)
+          };
+        } else {
+          currentUser.value = { name: '访客（非 Telegram 环境）', tg_id: '' };
         }
-        const newRecord = {
-          // order_code 由数据库生成（见 SQL 建议），这里不再用 Math.random
-          customer_name: currentUser.value.name,
-          customer_tg_id: currentUser.value.tg_id,
-          item_title: newOrder.value.title.trim(),
-          item_url: newOrder.value.url.trim(),
-          note: newOrder.value.note.trim(),
-          item_images: imgUrls,
-          status: newOrder.value.type === 'DIRECT' ? 'PENDING_CONFIRM' : 'PENDING_INQUIRY'
+        canBeAdmin.value = ADMIN_TG_IDS.indexOf(currentUser.value.tg_id) !== -1;
+        isAdmin.value = canBeAdmin.value;
+      };
+
+      // ===== 加载订单 =====
+      const loadOrders = async () => {
+        loading.value = true;
+        try {
+          let query = sb.from('orders').select('*').order('created_at', { ascending: false });
+          if (!isAdmin.value && currentUser.value.tg_id) {
+            query = query.eq('customer_tg_id', currentUser.value.tg_id);
+          }
+          const { data, error } = await query;
+          if (error) throw error;
+          orders.value = data || [];
+        } catch (e) {
+          console.error('获取订单失败:', e);
+          showBanner('无法连接云端数据库：' + (e.message || '请检查网络'));
+          orders.value = [];
+        } finally {
+          loading.value = false;
+        }
+      };
+
+      // ===== 表单 =====
+      const newOrder = ref({ type: 'DIRECT', title: '', url: '', note: '', files: [] });
+      const uploadError = ref('');
+      const replyText = ref('');
+      const previewImg = ref(null);
+
+      const filteredOrders = computed(() =>
+        orders.value.filter(o => o.status === activeTab.value));
+
+      const getTabCount = (status) => orders.value.filter(o => o.status === status).length;
+
+      // ===== 倒计时（依赖 now 触发刷新） =====
+      const now = ref(Date.now());
+      let tickTimer = null;
+      const formatCountdown = (dateStr) => {
+        void now.value;
+        if (!dateStr) return '--:--:--';
+        const end = new Date(dateStr).getTime() + 48 * 3600 * 1000;
+        const diff = end - Date.now();
+        if (diff <= 0) return '00:00:00';
+        const h = Math.floor(diff / 3600000);
+        const m = Math.floor((diff % 3600000) / 60000);
+        const s = Math.floor((diff % 60000) / 1000);
+        return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+      };
+
+      const toggleRole = () => {
+        if (!canBeAdmin.value) {
+          showBanner('无管理员权限');
+          return;
+        }
+        isAdmin.value = !isAdmin.value;
+        activeTab.value = 'PENDING_INQUIRY';
+        loadOrders();
+      };
+
+      const openLink = (url) => {
+        if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openLink) {
+          window.Telegram.WebApp.openLink(url);
+        } else {
+          window.open(url, '_blank', 'noopener');
+        }
+      };
+
+      // ===== 图片压缩 + 上传 =====
+      const compressImage = (file, maxSize, quality) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            let width = img.width;
+            let height = img.height;
+            if (width > maxSize || height > maxSize) {
+              const ratio = Math.min(maxSize / width, maxSize / height);
+              width = Math.round(width * ratio);
+              height = Math.round(height * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+            canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('压缩失败')), 'image/jpeg', quality);
+          };
+          img.onerror = () => reject(new Error('图片解码失败'));
+          img.src = ev.target.result;
         };
-        const { data, error } = await supabase.from('orders').insert([newRecord]).select();
-        if (error) throw error;
-        orders.value.unshift(data[0]);
-        closeModal();
-        activeTab.value = data[0].status;
-        showBanner('提交成功', 'success');
-      } catch (e) {
-        console.error(e);
-        showBanner('提交失败：' + (e.message || '请检查网络'));
-      } finally {
-        submitting.value = false;
-      }
-    };
+        reader.onerror = () => reject(new Error('读取文件失败'));
+        reader.readAsDataURL(file);
+      });
 
-    // ===== 状态更新（带合法流转校验 + 错误反馈） =====
-    const updateOrderStatus = async (order, newStatus) => {
-      if (!canTransition(order.status, newStatus)) {
-        showBanner(`不允许从「${statusMap[order.status]?.zh || order.status}」变更为「${statusMap[newStatus]?.zh || newStatus}」`);
-        return;
-      }
-      submitting.value = true;
-      try {
-        const updateData = { status: newStatus };
-        if (newStatus === 'PURCHASED') updateData.purchased_at = new Date().toISOString();
-        const { error } = await supabase.from('orders').update(updateData).eq('id', order.id);
-        if (error) throw error;
-        Object.assign(order, updateData);
-        showBanner('操作成功', 'success');
-      } catch (e) {
-        console.error(e);
-        showBanner('操作失败：' + (e.message || '请重试'));
-      } finally {
-        submitting.value = false;
-      }
-    };
+      const uploadImages = async (files) => {
+        const urls = [];
+        for (let i = 0; i < files.length; i++) {
+          const blob = await compressImage(files[i], 1280, 0.82);
+          const path = 'orders/' + (currentUser.value.tg_id || 'guest') + '/' +
+                       Date.now() + '_' + Math.random().toString(36).slice(2) + '.jpg';
+          const up = await sb.storage.from('order-images').upload(path, blob, { contentType: 'image/jpeg' });
+          if (up.error) throw up.error;
+          const pub = sb.storage.from('order-images').getPublicUrl(path);
+          urls.push(pub.data.publicUrl);
+        }
+        return urls;
+      };
 
-    // ===== 回复咨询 =====
-    const submitReply = async () => {
-      if (!replyText.value.trim()) {
-        showBanner('请输入回复内容');
-        return;
-      }
-      if (!modalOrder.value) return;
-      const order = modalOrder.value;
-      if (!canTransition(order.status, 'PENDING_CONFIRM')) {
-        showBanner('当前订单状态不允许回复咨询');
-        return;
-      }
-      submitting.value = true;
-      try {
-        const updateData = { inquiry_reply_text: replyText.value.trim(), status: 'PENDING_CONFIRM' };
-        const { error } = await supabase.from('orders').update(updateData).eq('id', order.id);
-        if (error) throw error;
-        Object.assign(order, updateData);
-        closeModal();
-        showBanner('回复成功', 'success');
-      } catch (e) {
-        console.error(e);
-        showBanner('回复失败：' + (e.message || '请重试'));
-      } finally {
-        submitting.value = false;
-      }
-    };
+      const handleFileUpload = (e) => {
+        uploadError.value = '';
+        const files = Array.from(e.target.files);
+        if (files.length > 3) {
+          uploadError.value = '最多只能上传 3 张图片';
+          e.target.value = '';
+          newOrder.value.files = [];
+          return;
+        }
+        const tooBig = files.filter(f => f.size > 10 * 1024 * 1024);
+        if (tooBig.length) {
+          uploadError.value = '单张图片不能超过 10MB';
+          e.target.value = '';
+          newOrder.value.files = [];
+          return;
+        }
+        newOrder.value.files = files;
+      };
 
-    // ===== 确认购买 =====
-    const submitPurchase = async () => {
-      if (!modalOrder.value) return;
-      const order = modalOrder.value;
-      await updateOrderStatus(order, 'PURCHASED');
-      if (order.status === 'PURCHASED') closeModal();
-    };
+      // ===== 提交订单 =====
+      const submitNewOrder = async () => {
+        if (!newOrder.value.title.trim()) {
+          showBanner('请输入商品名称');
+          return;
+        }
+        if (newOrder.value.type === 'INQUIRY' && !newOrder.value.note.trim()) {
+          showBanner('请填写要咨询卖家的问题');
+          return;
+        }
+        submitting.value = true;
+        try {
+          let imgUrls = [];
+          if (newOrder.value.files.length) {
+            imgUrls = await uploadImages(newOrder.value.files);
+          }
+          const newRecord = {
+            customer_name: currentUser.value.name,
+            customer_tg_id: currentUser.value.tg_id,
+            item_title: newOrder.value.title.trim(),
+            item_url: newOrder.value.url.trim(),
+            note: newOrder.value.note.trim(),
+            item_images: imgUrls,
+            status: newOrder.value.type === 'DIRECT' ? 'PENDING_CONFIRM' : 'PENDING_INQUIRY'
+          };
+          const res = await sb.from('orders').insert([newRecord]).select();
+          if (res.error) throw res.error;
+          orders.value.unshift(res.data[0]);
+          closeModal();
+          activeTab.value = res.data[0].status;
+          showBanner('提交成功', 'success');
+        } catch (e) {
+          console.error(e);
+          showBanner('提交失败：' + (e.message || '请检查网络'));
+        } finally {
+          submitting.value = false;
+        }
+      };
 
-    // ===== 生命周期 =====
-    onMounted(() => {
-      const tg = window.Telegram?.WebApp;
-      if (tg) {
-        tg.ready();
-        tg.expand();
-      }
-      initTelegramUser();
-      loadOrders();
-      tickTimer = setInterval(() => { now.value = Date.now(); }, 1000);
-      window.addEventListener('keydown', onKeydown);
-    });
+      // ===== 状态更新 =====
+      const updateOrderStatus = async (order, newStatus) => {
+        if (!canTransition(order.status, newStatus)) {
+          const from = (statusMap[order.status] || {}).zh || order.status;
+          const to = (statusMap[newStatus] || {}).zh || newStatus;
+          showBanner('不允许从「' + from + '」变更为「' + to + '」');
+          return;
+        }
+        submitting.value = true;
+        try {
+          const updateData = { status: newStatus };
+          if (newStatus === 'PURCHASED') updateData.purchased_at = new Date().toISOString();
+          const res = await sb.from('orders').update(updateData).eq('id', order.id);
+          if (res.error) throw res.error;
+          Object.assign(order, updateData);
+          showBanner('操作成功', 'success');
+        } catch (e) {
+          console.error(e);
+          showBanner('操作失败：' + (e.message || '请重试'));
+        } finally {
+          submitting.value = false;
+        }
+      };
 
-    onUnmounted(() => {
-      clearInterval(tickTimer);
-      clearTimeout(bannerTimer);
-      window.removeEventListener('keydown', onKeydown);
-    });
+      // ===== 回复咨询 =====
+      const submitReply = async () => {
+        if (!replyText.value.trim()) {
+          showBanner('请输入回复内容');
+          return;
+        }
+        if (!modalOrder.value) return;
+        const order = modalOrder.value;
+        if (!canTransition(order.status, 'PENDING_CONFIRM')) {
+          showBanner('当前订单状态不允许回复咨询');
+          return;
+        }
+        submitting.value = true;
+        try {
+          const updateData = { inquiry_reply_text: replyText.value.trim(), status: 'PENDING_CONFIRM' };
+          const res = await sb.from('orders').update(updateData).eq('id', order.id);
+          if (res.error) throw res.error;
+          Object.assign(order, updateData);
+          closeModal();
+          showBanner('回复成功', 'success');
+        } catch (e) {
+          console.error(e);
+          showBanner('回复失败：' + (e.message || '请重试'));
+        } finally {
+          submitting.value = false;
+        }
+      };
 
-    return {
-      isAdmin, canBeAdmin, currentUser, loading, activeTab, tabs, submitting,
-      orders, filteredOrders, getTabCount, statusMap, formatCountdown,
-      activeModal, modalOrder, openModal, closeModal,
-      newOrder, uploadError, handleFileUpload, submitNewOrder,
-      previewImg, openLink, updateOrderStatus, toggleRole,
-      replyText, submitReply, submitPurchase,
-      banner
-    };
-  }
-}).mount('#app');
+      // ===== 确认购买 =====
+      const submitPurchase = async () => {
+        if (!modalOrder.value) return;
+        const order = modalOrder.value;
+        await updateOrderStatus(order, 'PURCHASED');
+        if (order.status === 'PURCHASED') closeModal();
+      };
+
+      // ===== 生命周期 =====
+      onMounted(() => {
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg) {
+          tg.ready();
+          tg.expand();
+        }
+        initTelegramUser();
+        loadOrders();
+        tickTimer = setInterval(() => { now.value = Date.now(); }, 1000);
+        window.addEventListener('keydown', onKeydown);
+      });
+
+      onUnmounted(() => {
+        clearInterval(tickTimer);
+        clearTimeout(bannerTimer);
+        window.removeEventListener('keydown', onKeydown);
+      });
+
+      return {
+        isAdmin, canBeAdmin, currentUser, loading, activeTab, tabs, submitting,
+        orders, filteredOrders, getTabCount, statusMap, formatCountdown,
+        activeModal, modalOrder, openModal, closeModal,
+        newOrder, uploadError, handleFileUpload, submitNewOrder,
+        previewImg, openLink, updateOrderStatus, toggleRole,
+        replyText, submitReply, submitPurchase,
+        banner
+      };
+    }
+  }).mount('#app');
+})();
 </script>
 </body>
 </html>
